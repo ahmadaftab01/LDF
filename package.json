@@ -1,2 +1,2 @@
 {"name":"ldf","version":"1.0.0","private":true,"scripts":{"build":"node build.js"},"engines":{"node":">=20"},
-"dependencies":{"bcryptjs":"^2.4.3","express":"^4.21.2","serverless-http":"^3.2.0","jsonwebtoken":"^9.0.2","pg":"^8.13.1"}}
+"dependencies":{"@netlify/database":"^2.0.6","bcryptjs":"^2.4.3","express":"^4.21.2","jsonwebtoken":"^9.0.2","serverless-http":"^3.2.0"}}
