@@ -1,9 +1,8 @@
-const express=require('express'),{Pool}=require('pg'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken');
-const {DATABASE_URL,JWT_SECRET,ADMIN_EMAIL,ADMIN_PASSWORD}=process.env;
-if(!DATABASE_URL||!JWT_SECRET||!ADMIN_EMAIL||!(ADMIN_PASSWORD||'').length)throw Error('Set DATABASE_URL, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD');
-const db=new Pool({connectionString:DATABASE_URL}),q=async(s,p)=>(await db.query(s,p)).rows,DEFAULTS=require('./content.json');
+const express=require('express'),{getDatabase}=require('@netlify/database'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken');
+const {JWT_SECRET,ADMIN_EMAIL,ADMIN_PASSWORD}=process.env;
+let db;const q=async(s,p)=>(await db.query(s,p)).rows,DEFAULTS=require('./content.json');
 const app=express();app.set('trust proxy',1);app.use(express.json({limit:'1mb'}));
-let ready;app.use((req,res,next)=>(ready||=init()).then(()=>next(),e=>{ready=null;console.error(e);res.status(500).json({error:'Database connection failed. Check DATABASE_URL.'})}));
+let ready;app.use((req,res,next)=>(ready||=init()).then(()=>next(),e=>{ready=null;console.error(e);res.status(500).json({error:'Database connection failed. Try again shortly.'})}));
 const wrap=f=>(req,res)=>f(req,res).catch(e=>{if(e.code==='23505')return res.status(409).json({error:'That username or email is already registered.'});if(!e.status)console.error(e);res.status(e.status||500).json({error:e.status?e.message:'Server error. Try again.'})});
 const fail=(m,s=400)=>{throw Object.assign(Error(m),{status:s})};
 const text=(v,label,min,max)=>{v=String(v??'').trim();if(v.length<min||v.length>max)fail(`${label} must be ${min}–${max} characters.`);return v};
@@ -42,8 +41,14 @@ app.put('/api/admin/content/:key',auth(true),wrap(async(req,res)=>{const k=req.p
   const list=Array.isArray(DEFAULTS[k]),items=list?v:[v];if(!Array.isArray(items)||items.length>100)fail('Invalid content.');
   for(const o of items){if(!o||typeof o!=='object')fail('Invalid content.');for(const [n,s] of Object.entries(o)){if(typeof s!=='string')fail('Invalid content.');n==='photo'?photo(s):text(s,n,0,5000)}}
   await q('insert into content values($1,$2) on conflict(key) do update set value=$2',[k,JSON.stringify(v)]);res.json({ok:1})}));
-async function init(){await db.query(`create table if not exists users(id serial primary key,name text not null,username text unique not null,email text unique not null,hash text not null,avatar text default '',dept text,reason text,status text default 'pending',role text default 'member',rank text default 'Recruit',designation text default '',created timestamptz default now());
-create table if not exists content(key text primary key,value jsonb not null)`);
-  await q("insert into users(name,username,email,hash,dept,reason,status,role,rank) values('Site Administrator',$1,$2,$3,'High Command','Administrator','approved','admin','Commander') on conflict(email) do update set hash=$3,role='admin',status='approved'",['hq_'+Date.now().toString(36),ADMIN_EMAIL.toLowerCase(),await bcrypt.hash(ADMIN_PASSWORD,11)]);
+async function init(){
+  if(!db){db=getDatabase().pool;db.on('error',e=>console.error(e))}
+  if(ADMIN_EMAIL&&ADMIN_PASSWORD){
+    await q("insert into users(name,username,email,hash,dept,reason,status,role,rank) values('Site Administrator',$1,$2,$3,'High Command','Administrator','approved','admin','Commander') on conflict(email) do update set hash=$3,role='admin',status='approved'",['hq_'+Date.now().toString(36),ADMIN_EMAIL.toLowerCase(),await bcrypt.hash(ADMIN_PASSWORD,11)]);
+    await q("delete from users where email='admin@ldf.local'");
+    return;
+  }
+  console.warn('ADMIN_EMAIL and ADMIN_PASSWORD are not set, so a placeholder admin account was created. Log in with admin@ldf.local / changeme123 until you set ADMIN_EMAIL and ADMIN_PASSWORD.');
+  await q("insert into users(name,username,email,hash,dept,reason,status,role,rank) values('Placeholder Admin','hq_placeholder','admin@ldf.local',$1,'High Command','PLACEHOLDER ADMIN — replace by setting ADMIN_EMAIL and ADMIN_PASSWORD','approved','admin','Commander (placeholder)') on conflict(email) do update set hash=$1,role='admin',status='approved'",[await bcrypt.hash('changeme123',11)]);
 }
 module.exports=app;
